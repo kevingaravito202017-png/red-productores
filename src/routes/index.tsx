@@ -339,15 +339,18 @@ function Marketplace() {
     if (productToEdit) {
       // Modo EDICIÓN: pre-llenar formulario con datos del producto
       setEditingProductId(productToEdit.id);
+      // Extraer solo números de amount/price (pueden venir como "20 kilos", "$2.500", o solo "20"/2500)
+      const extractNumber = (val: string | number | undefined) =>
+        String(val ?? "").replace(/[^\d]/g, "");
       setPubForm({
         name: productToEdit.name,
         category: productToEdit.category,
-        amount: productToEdit.amount.replace(/[^\d]/g, ""),
-        price: productToEdit.price.replace(/[^\d]/g, ""),
+        amount: extractNumber(productToEdit.amount),
+        price: extractNumber(productToEdit.price),
         notes: "",
         town: productToEdit.place,
         phone: user?.phone || user?.email || "",
-        unit: productToEdit.unit,
+        unit: productToEdit.unit || "",
       });
       // La foto se deja vacía para que pueda cambiarla opcionalmente
     } else {
