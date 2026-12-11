@@ -184,7 +184,7 @@ function Marketplace() {
     notes: "",
     town: "Apartadó",
     phone: "",
-    unit: "kilo",
+    unit: "",
   });
 
   const setPub = (key: keyof typeof pubForm, value: string) =>
@@ -1205,6 +1205,7 @@ function Marketplace() {
                       value={pubForm.unit}
                       onChange={(e) => setPub("unit", e.target.value)}
                     >
+                      <option value="">Seleccione una</option>
                       <option value="kilo">Por Kilo (cacao, frijol, arroz...)</option>
                       <option value="bulto">Por Bulto (yuca, plátano, maíz...)</option>
                       <option value="canasta">Por Canasta (mercados campesinos)</option>
