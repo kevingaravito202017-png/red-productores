@@ -128,3 +128,47 @@ export type DbSolicitud = {
   fecha_solicitud?: string;
   updated_at?: string;
 };
+
+// ===== VENTAS E INGRESOS =====
+export type DbVenta = {
+  id: number;
+  producto_id: number;
+  vendedor_id: string;
+  comprador_nombre: string;
+  comprador_contacto: string | null;
+  comprador_id: string | null;
+  cantidad: number;
+  unidad_medida: string;
+  precio_unitario: number;
+  total: number;
+  fecha_venta: string;
+  notas: string | null;
+  creado_en: string;
+};
+
+export type VentaInput = {
+  producto_id: number;
+  comprador_nombre: string;
+  comprador_contacto?: string | undefined;
+  cantidad: number;
+  unidad_medida: string;
+  precio_unitario: number;
+  notas?: string | undefined;
+};
+
+export type IngresosPeriodo = {
+  total: number;
+  num_ventas: number;
+};
+
+export type TopProducto = {
+  producto_id: number;
+  nombre: string;
+  categoria: string;
+  ingresos: number;
+  cantidad_vendida: number;
+};
+
+export type VentaReciente = DbVenta & {
+  producto_nombre: string;
+};

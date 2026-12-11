@@ -20,6 +20,11 @@ import {
   Receipt,
   Truck,
   MapPin,
+  DollarSign,
+  TrendingUp,
+  Calendar,
+  Trophy,
+  PlusCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,9 +46,37 @@ import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/lib/supabase-client";
 import { cn } from "@/lib/utils";
 import { Chat } from "@/components/Chat";
+import { RegistrarVentaDialog } from "@/components/RegistrarVentaDialog";
+import {
+  useIngresosHoy,
+  useIngresosSemana,
+  useIngresosMes,
+  useIngresosAnio,
+  useTopProductos,
+  useVentasRecientes,
+  useMisProductosParaVenta,
+  calcularStockActual,
+} from "@/hooks/useVentas";
 import platanoImage from "@/assets/product-platano.jpg";
 import cacaoImage from "@/assets/product-cacao.jpg";
 import canastaImage from "@/assets/product-canasta.jpg";
+import type { DbVenta } from "@/lib/supabase-client";
+
+interface ProductWithStats {
+  id: number;
+  nombre: string;
+  categoria: string;
+  municipio: string;
+  vendedor: string;
+  vendedor_id: string;
+  precio_unitario: number;
+  unidad_medida: string;
+  cantidad_disponible: string;
+  frescura?: string;
+  imagen_url?: string | null;
+  fecha_publicacion?: string;
+  pausado?: boolean;
+}
 
 export const Route = createFileRoute("/dashboard")({
   component: Dashboard,
@@ -51,7 +84,21 @@ export const Route = createFileRoute("/dashboard")({
 
 function Dashboard() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"ventas" | "compras">("ventas");
+  const [activeTab, setActiveTab] = useState<"ventas" | "ingresos" | "compras">("ventas");
+  const [registrarVentaOpen, setRegistrarVentaOpen] = useState(false);
+
+  // Obtener user ID para hooks de ventas
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (user) setCurrentUserId(user.id);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setCurrentUserId(session?.user?.id || null);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
 
   // Verificar autenticación al montar
   useEffect(() => {
@@ -60,7 +107,7 @@ function Dashboard() {
         data: { session },
       } = await supabase.auth.getSession();
       if (!session) {
-        router.navigate("/");
+        router.navigate({ to: "/" });
       }
     };
     checkAuth();
@@ -86,6 +133,15 @@ function Dashboard() {
   const [chatPurchase, setChatPurchase] = useState<PurchaseRequest | null>(null);
   const [currentUser, setCurrentUser] = useState<{ id: string } | null>(null);
   const realtimeSetupRef = useRef<{ uid: string; cleanup: () => void } | null>(null);
+
+  // ===== HOOKS DE VENTAS E INGRESOS =====
+  const ingresosHoy = useIngresosHoy(currentUserId);
+  const ingresosSemana = useIngresosSemana(currentUserId);
+  const ingresosMes = useIngresosMes(currentUserId);
+  const ingresosAnio = useIngresosAnio(currentUserId);
+  const topProductos = useTopProductos(currentUserId);
+  const ventasRecientes = useVentasRecientes(currentUserId);
+  const misProductosParaVenta = useMisProductosParaVenta(currentUserId);
 
   useEffect(() => {
     loadDashboardData();
@@ -368,9 +424,18 @@ function Dashboard() {
               <p className="text-xs text-muted-foreground">Gestiona tus cosechas y contactos</p>
             </div>
           </div>
-          <Button className="h-11 gap-2" onClick={() => (window.location.href = "/#productos")}>
-            <PackagePlus className="h-5 w-5" /> Publicar nueva
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="default"
+              className="h-11 gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold"
+              onClick={() => setRegistrarVentaOpen(true)}
+            >
+              <PlusCircle className="h-5 w-5" /> Registrar Venta
+            </Button>
+            <Button className="h-11 gap-2" onClick={() => (window.location.href = "/#productos")}>
+              <PackagePlus className="h-5 w-5" /> Publicar nueva
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -389,6 +454,18 @@ function Dashboard() {
               }`}
             >
               <ShoppingBasket className="mr-2 h-4 w-4 inline" /> Mis Ventas
+            </button>
+            <button
+              role="tab"
+              aria-selected={activeTab === "ingresos"}
+              onClick={() => setActiveTab("ingresos")}
+              className={`px-6 py-2 rounded-md text-sm font-semibold transition-colors ${
+                activeTab === "ingresos"
+                  ? "bg-card text-primary shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <DollarSign className="mr-2 h-4 w-4 inline" /> Ingresos
             </button>
             <button
               role="tab"
@@ -467,6 +544,7 @@ function Dashboard() {
                   <ProductCard
                     key={product.id}
                     product={product}
+                    ventas={ventasRecientes.data || []}
                     onTogglePause={() => togglePause(product.id, product.pausado || false)}
                     onDelete={() => deleteProduct(product.id)}
                     isPausing={pausingId === product.id}
@@ -504,6 +582,203 @@ function Dashboard() {
               </div>
             )}
           </section>
+        </main>
+      )}
+
+      {/* ===== TAB INGRESOS ===== */}
+      {activeTab === "ingresos" && (
+        <main className="mx-auto max-w-7xl px-4 py-6">
+          {/* Resumen de Ingresos - 4 Cards Grandes */}
+          <section className="mb-8">
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-2xl font-bold flex items-center gap-2">
+                <DollarSign className="h-7 w-7 text-green-600" /> Tus Ingresos
+              </h2>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 mb-8">
+              {/* HOY */}
+              <Card className="border-green-200 bg-green-50/50">
+                <CardContent className="pt-6 pb-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-semibold text-green-700 uppercase tracking-wider">Hoy</p>
+                      <p className="mt-2 text-3xl font-black text-green-800 tabular-nums">
+                        ${(ingresosHoy.data?.total || 0).toLocaleString("es-CO")}
+                      </p>
+                      <p className="text-xs text-green-600 mt-1">
+                        {ingresosHoy.data?.num_ventas || 0} venta{ingresosHoy.data?.num_ventas !== 1 ? "s" : ""}
+                      </p>
+                    </div>
+                    <div className="h-14 w-14 rounded-full bg-green-100 flex items-center justify-center">
+                      <Calendar className="h-7 w-7 text-green-600" />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* SEMANA */}
+              <Card className="border-blue-200 bg-blue-50/50">
+                <CardContent className="pt-6 pb-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-semibold text-blue-700 uppercase tracking-wider">Esta semana</p>
+                      <p className="mt-2 text-3xl font-black text-blue-800 tabular-nums">
+                        ${(ingresosSemana.data?.total || 0).toLocaleString("es-CO")}
+                      </p>
+                      <p className="text-xs text-blue-600 mt-1">
+                        {ingresosSemana.data?.num_ventas || 0} venta{ingresosSemana.data?.num_ventas !== 1 ? "s" : ""}
+                      </p>
+                    </div>
+                    <div className="h-14 w-14 rounded-full bg-blue-100 flex items-center justify-center">
+                      <Calendar className="h-7 w-7 text-blue-600" />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* MES */}
+              <Card className="border-purple-200 bg-purple-50/50">
+                <CardContent className="pt-6 pb-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-semibold text-purple-700 uppercase tracking-wider">Este mes</p>
+                      <p className="mt-2 text-3xl font-black text-purple-800 tabular-nums">
+                        ${(ingresosMes.data?.total || 0).toLocaleString("es-CO")}
+                      </p>
+                      <p className="text-xs text-purple-600 mt-1">
+                        {ingresosMes.data?.num_ventas || 0} venta{ingresosMes.data?.num_ventas !== 1 ? "s" : ""}
+                      </p>
+                    </div>
+                    <div className="h-14 w-14 rounded-full bg-purple-100 flex items-center justify-center">
+                      <Calendar className="h-7 w-7 text-purple-600" />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* AÑO */}
+              <Card className="border-amber-200 bg-amber-50/50">
+                <CardContent className="pt-6 pb-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-sm font-semibold text-amber-700 uppercase tracking-wider">Este año</p>
+                      <p className="mt-2 text-3xl font-black text-amber-800 tabular-nums">
+                        ${(ingresosAnio.data?.total || 0).toLocaleString("es-CO")}
+                      </p>
+                      <p className="text-xs text-amber-600 mt-1">
+                        {ingresosAnio.data?.num_ventas || 0} venta{ingresosAnio.data?.num_ventas !== 1 ? "s" : ""}
+                      </p>
+                    </div>
+                    <div className="h-14 w-14 rounded-full bg-amber-100 flex items-center justify-center">
+                      <Calendar className="h-7 w-7 text-amber-600" />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          </section>
+
+          {/* Top Productos + Ventas Recientes */}
+          <div className="grid gap-6 lg:grid-cols-2">
+            {/* MÁS VENDIDOS */}
+            <section>
+              <h3 className="text-xl font-bold mb-4 flex items-center gap-2">
+                <Trophy className="h-6 w-6 text-amber-500" /> Más vendidos
+              </h3>
+              {topProductos.isLoading ? (
+                <Card><CardContent className="py-8 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" /></CardContent></Card>
+              ) : topProductos.data && topProductos.data.length > 0 ? (
+                <div className="space-y-3">
+                  {topProductos.data.map((p, i) => (
+                    <Card key={p.producto_id} className="hover:shadow-md transition-shadow">
+                      <CardContent className="pt-4 pb-4 pr-4">
+                        <div className="flex items-center gap-4">
+                          <div className="h-10 w-10 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
+                            <span className="text-amber-700 font-black text-lg">{i + 1}</span>
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="font-bold truncate">{p.nombre}</p>
+                            <p className="text-xs text-muted-foreground">{p.categoria}</p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-black text-lg text-green-700">
+                              ${p.ingresos.toLocaleString("es-CO")}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {p.cantidad_vendida} {p.producto_id > 0 ? "unidades" : ""}
+                            </p>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              ) : (
+                <Card className="border-dashed">
+                  <CardContent className="py-8 text-center">
+                    <Trophy className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
+                    <h4 className="font-semibold">No hay ventas registradas aún</h4>
+                    <p className="mt-1 text-sm text-muted-foreground">Usa "Registrar Venta" para empezar</p>
+                  </CardContent>
+                </Card>
+              )}
+            </section>
+
+            {/* VENTAS RECIENTES */}
+            <section>
+              <h3 className="text-xl font-bold mb-4 flex items-center gap-2">
+                <TrendingUp className="h-6 w-6 text-blue-500" /> Ventas recientes
+              </h3>
+              {ventasRecientes.isLoading ? (
+                <Card><CardContent className="py-8 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" /></CardContent></Card>
+              ) : ventasRecientes.data && ventasRecientes.data.length > 0 ? (
+                <div className="space-y-3">
+                  {ventasRecientes.data.map((v) => (
+                    <Card key={v.id} className="hover:shadow-md transition-shadow">
+                      <CardContent className="pt-4 pb-4 pr-4">
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="font-bold">{v.producto_nombre}</p>
+                              <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200">
+                                ${Number(v.total).toLocaleString("es-CO")}
+                              </Badge>
+                            </div>
+                            <p className="mt-1 text-sm text-muted-foreground flex items-center gap-1">
+                              <span>{v.comprador_nombre}</span>
+                              {v.comprador_contacto && (
+                                <> · <span>{v.comprador_contacto}</span></>
+                              )}
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {v.cantidad} {v.unidad_medida} × ${Number(v.precio_unitario).toLocaleString("es-CO")}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-sm font-semibold text-primary">
+                              ${Number(v.total).toLocaleString("es-CO")}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {formatDate(v.fecha_venta)}
+                            </p>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              ) : (
+                <Card className="border-dashed">
+                  <CardContent className="py-8 text-center">
+                    <Receipt className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
+                    <h4 className="font-semibold">No hay ventas recientes</h4>
+                    <p className="mt-1 text-sm text-muted-foreground">Tus últimas ventas aparecerán aquí</p>
+                  </CardContent>
+                </Card>
+              )}
+            </section>
+          </div>
         </main>
       )}
 
@@ -615,6 +890,16 @@ function Dashboard() {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Dialog Registrar Venta */}
+      <RegistrarVentaDialog
+        open={registrarVentaOpen}
+        onOpenChange={setRegistrarVentaOpen}
+        onSuccess={() => {
+          // Recargar datos del dashboard
+          loadDashboardData();
+        }}
+      />
     </div>
   );
 }
@@ -708,12 +993,14 @@ function StatCard({
 
 function ProductCard({
   product,
+  ventas = [],
   onTogglePause,
   onDelete,
   isPausing,
   isDeleting,
 }: {
   product: ProductWithStats;
+  ventas: Array<{ producto_id: number; cantidad: number }>;
   onTogglePause: () => void;
   onDelete: () => void;
   isPausing: boolean;
@@ -726,6 +1013,14 @@ function ProductCard({
       : product.categoria === "Cacao"
         ? cacaoImage
         : canastaImage);
+
+  // Calcular stock real: inicial - vendido
+  const inicial = parseAmount(product.cantidad_disponible);
+  const vendido = ventas
+    .filter((v) => v.producto_id === product.id)
+    .reduce((s, v) => s + Number(v.cantidad), 0);
+  const stockActual = Math.max(inicial - vendido, 0);
+  const unidad = product.unidad_medida || "unidades";
 
   return (
     <Card className={cn(product.pausado && "opacity-60 border-amber-200")}>
@@ -759,10 +1054,15 @@ function ProductCard({
         </div>
         <div className="flex items-center justify-between text-sm">
           <span className="font-medium">
-            Disponible: <strong>{product.cantidad_disponible}</strong>
+            Disponible: <strong className="text-green-700">{stockActual.toLocaleString("es-CO")} {unidad}</strong>
           </span>
           <span className="text-muted-foreground">{formatDate(product.fecha_publicacion)}</span>
         </div>
+        {vendido > 0 && (
+          <div className="text-xs text-muted-foreground flex items-center gap-1">
+            <PackagePlus className="h-3 w-3" /> Vendido: <strong>{vendido.toLocaleString("es-CO")} {unidad}</strong>
+          </div>
+        )}
         <div className="flex gap-2 pt-2">
           <Button
             variant="outline"
