@@ -176,6 +176,7 @@ function Marketplace() {
   const [step1Error, setStep1Error] = useState("");
   const [step2Error, setStep2Error] = useState("");
   const [step3Error, setStep3Error] = useState("");
+  const [editingProductId, setEditingProductId] = useState<number | null>(null);
   const [pubForm, setPubForm] = useState({
     name: "",
     category: "Plátanos",
@@ -320,7 +321,7 @@ function Marketplace() {
     [productList, query, category, place, user?.id],
   );
 
-  function startPublishing() {
+  function startPublishing(productToEdit?: typeof products[0]) {
     if (!user) {
       openAuth(
         "register",
@@ -334,26 +335,48 @@ function Marketplace() {
     setPublished(false);
     setPhoto(null);
     setPhotoError(false);
-    setPubForm({
-      name: "",
-      category: "Plátanos",
-      amount: "",
-      price: "",
-      notes: "",
-      town: user?.perfil?.municipio || "Apartadó",
-      phone: user?.phone || user?.email || "",
-    });
+
+    if (productToEdit) {
+      // Modo EDICIÓN: pre-llenar formulario con datos del producto
+      setEditingProductId(productToEdit.id);
+      setPubForm({
+        name: productToEdit.name,
+        category: productToEdit.category,
+        amount: productToEdit.amount.replace(/[^\d]/g, ""),
+        price: productToEdit.price.replace(/[^\d]/g, ""),
+        notes: "",
+        town: productToEdit.place,
+        phone: user?.phone || user?.email || "",
+        unit: productToEdit.unit,
+      });
+      // La foto se deja vacía para que pueda cambiarla opcionalmente
+    } else {
+      // Modo NUEVO: formulario vacío
+      setEditingProductId(null);
+      setPubForm({
+        name: "",
+        category: "Plátanos",
+        amount: "",
+        price: "",
+        notes: "",
+        town: user?.perfil?.municipio || "Apartadó",
+        phone: user?.phone || user?.email || "",
+        unit: "",
+      });
+    }
     setPublishOpen(true);
   }
 
   async function handlePublishNext() {
     if (step === 1) {
       setStep1Error("");
-      if (!photo) {
+      // Foto es obligatoria solo en NUEVOS productos, no al editar
+      if (!photo && !editingProductId) {
         setPhotoError(true);
         setStep1Error("Debes tomar una foto del producto");
         return;
       }
+      setPhotoError(false);
       if (!pubForm.name.trim()) {
         setStep1Error("Escribe el nombre del producto");
         return;
@@ -414,7 +437,7 @@ function Marketplace() {
       const priceNum = Number(pubForm.price.replace(/\D/g, "")) || 2500;
       let imageUrl: string | null = null;
 
-      // Subir imagen a Supabase Storage si hay foto
+      // Subir imagen a Supabase Storage si hay foto NUEVA
       if (photo && user?.id) {
         try {
           imageUrl = await uploadProductImage(photo, user.id);
@@ -425,25 +448,34 @@ function Marketplace() {
         }
       }
 
+      const productoData = {
+        nombre: pubForm.name.trim() || "Cosecha fresca de Urabá",
+        categoria: pubForm.category || "Plátanos",
+        municipio: pubForm.town,
+        vendedor: user?.perfil?.nombre || user?.email || "Productor local",
+        vendedor_id: user?.id || null,
+        precio_unitario: priceNum,
+        unidad_medida: pubForm.unit,
+        cantidad_disponible: pubForm.amount.trim()
+          ? `${pubForm.amount.trim()} ${pubForm.unit}s`
+          : "20 kilos",
+        frescura: "Cosechado hoy",
+        // Solo actualizar imagen si subieron una nueva
+        ...(imageUrl ? { imagen_url: imageUrl } : {}),
+      };
+
       try {
-        await supabase.from("productos").insert({
-          nombre: pubForm.name.trim() || "Cosecha fresca de Urabá",
-          categoria: pubForm.category || "Plátanos",
-          municipio: pubForm.town,
-          vendedor: user?.perfil?.nombre || user?.email || "Productor local",
-          vendedor_id: user?.id || null,
-          precio_unitario: priceNum,
-          unidad_medida: pubForm.unit,
-          cantidad_disponible: pubForm.amount.trim()
-            ? `${pubForm.amount.trim()} ${pubForm.unit}s`
-            : "20 kilos",
-          frescura: "Cosechado hoy",
-          imagen_url: imageUrl,
-        });
+        if (editingProductId) {
+          // MODO EDICIÓN: UPDATE
+          await supabase.from("productos").update(productoData).eq("id", editingProductId);
+        } else {
+          // MODO NUEVO: INSERT
+          await supabase.from("productos").insert(productoData);
+        }
         await fetchProducts();
       } catch (err) {
-        console.warn("Aviso al publicar producto en Supabase:", err);
-        setStep3Error("Error guardando el producto. Intenta de nuevo.");
+        console.warn("Aviso al guardar producto en Supabase:", err);
+        setStep3Error(editingProductId ? "Error actualizando el producto. Intenta de nuevo." : "Error guardando el producto. Intenta de nuevo.");
         return;
       }
       setPublished(true);
@@ -949,21 +981,9 @@ function Marketplace() {
                         variant="outline"
                         className="h-12 text-base font-bold"
                         onClick={() => {
+                          const productoAEditar = selected;
                           setSelected(null);
-                          startPublishing();
-                          setTimeout(() => {
-                            if (pubForm) {
-                              setPubForm({
-                                name: selected.name,
-                                category: selected.category,
-                                amount: selected.amount.replace(/[^\d]/g, ""),
-                                price: selected.price.replace(/[^\d]/g, ""),
-                                notes: "",
-                                town: selected.place,
-                                phone: user?.contact || "",
-                              });
-                            }
-                          }, 100);
+                          startPublishing(productoAEditar);
                         }}
                       >
                         <PackagePlus className="mr-2 h-5 w-5" /> Editar cosecha
@@ -1042,15 +1062,17 @@ function Marketplace() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
+      <Dialog open={publishOpen} onOpenChange={(open) => { setPublishOpen(open); if (!open) setEditingProductId(null); }}>
         <DialogContent className="max-h-[92vh] max-w-xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-2xl">
-              {published ? "¡Tu producto está listo!" : "Publica tu cosecha"}
+              {published ? "¡Tu producto está listo!" : editingProductId ? "Editar cosecha" : "Publica tu cosecha"}
             </DialogTitle>
             <DialogDescription>
               {published
                 ? "Los compradores ya podrán encontrarlo en el mercado."
+                : editingProductId
+                ? "Modifica los datos y guarda los cambios"
                 : `Paso ${step} de 3 · Te tomará menos de 2 minutos`}
             </DialogDescription>
           </DialogHeader>
